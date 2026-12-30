@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>আমার ভিডিও ঘর</title>
+<style>
+:root{color-scheme:light;--bg:#eef3f1;--card:#fff;--ink:#14332e;--line:#b9ccc6;--go:#0f6b5c;--on:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f201d;--card:#17302b;--ink:#e6f2ee;--line:#35564e;--go:#5fd0b5;--on:#08221c}}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 "Hind Siliguri",system-ui,sans-serif;max-width:560px;margin:auto}
+h1{font-size:1.7rem;margin:0 0 12px}
+label{display:block;font-weight:700;margin:14px 0 4px}
+select,input,textarea,button{width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px}
+textarea{height:130px;font:13px monospace}
+canvas{display:block;max-width:100%;max-height:60vh;margin:16px auto;background:#000}
+.btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+button{background:var(--go);color:var(--on);font-weight:700;border:0}
+button:disabled{opacity:.45}
+#status{min-height:1.5em}
+#dl{display:block;text-align:center;font-weight:700;color:var(--go);padding:12px}
+#dl:empty{display:none}
+</style>
+</head>
+<body>
+<h1>আমার ভিডিও ঘর</h1>
+
+<label for="ratio">রেশিও</label>
+<select id="ratio">
+  <option value="9:16">9:16 (Shorts / Reels)</option>
+  <option value="16:9">16:9 (YouTube)</option>
+  <option value="1:1">1:1</option>
+  <option value="4:5">4:5</option>
+</select>
+
+<label for="json">JSON ফাইল</label>
+<input id="json" type="file" accept=".json,application/json">
+<label for="mp3">MP3 ফাইল</label>
+<input id="mp3" type="file" accept="audio/*">
+<label for="code">ভিডিও কোড (খালি রাখলে সাধারণ ডিজাইন)</label>
+<textarea id="code" placeholder="Claude-এর দেওয়া কোড এখানে পেস্ট করুন"></textarea>
+
+<canvas id="cv"></canvas>
+<button id="play">▶ চালিয়ে দেখুন</button>
+<input id="seek" type="range" min="0" max="1000" value="0" aria-label="ভিডিওর সময়">
+
+<label>কোন মাপে ভিডিও বানাবেন?</label>
+<div class="btns">
+  <button data-q="480">480p</button>
+  <button data-q="720">720p</button>
+  <button data-q="1080">1080p</button>
+</div>
+<p id="status">রেকর্ডিং চলার সময় স্ক্রিন অন রাখুন, পেজ ছেড়ে যাবেন না।</p>
+<a id="dl"></a>
+
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d'),btns=document.querySelectorAll('.btns button');
+let playing=false;
+let data={},audio=null,ac=null,dest=null,rec=null,draw=defaultDraw;
+
+function size(q){
+  const [a,b]=$('ratio').value.split(':').map(Number);
+  const even=n=>Math.round(n/2)*2;
+  cv.width=a<b?q:even(q*a/b);
+  cv.height=a<b?even(q*b/a):q;
+}
+function wrap(text,max){
+  const out=[];let line='';
+  for(const w of String(text).split(/\s+/)){
+    const t=line?line+' '+w:w;
+    if(line&&ctx.measureText(t).width>max){out.push(line);line=w}else line=t;
+  }
+  if(line)out.push(line);
+  return out;
+}
+function defaultDraw(c,t,W,H,d){
+  const at=list=>(list||[]).find(x=>t>=x.start&&t<x.end);
+  const s=at(d.scenes)||{},cap=at(d.captions),u=Math.min(W,H);
+  c.fillStyle=s.bg||'#1d4e57';c.fillRect(0,0,W,H);
+  c.fillStyle='#f4d58d';c.beginPath();c.arc(W*.78,H*.16,u*.09,0,7);c.fill();
+  c.fillStyle='#14332e';c.fillRect(0,H*.72,W,H*.28);
+  c.textAlign='center';c.textBaseline='middle';
+  c.fillStyle='#fff';c.font=`700 ${u*.065}px sans-serif`;
+  if(s.title)c.fillText(s.title,W/2,H*.34,W*.9);
+  if(cap){
+    c.font=`700 ${u*.055}px sans-serif`;
+    wrap(cap.text,W*.86).forEach((l,i)=>c.fillText(l,W/2,H*.78+i*u*.078));
+  }
+}
+function paint(t){ctx.save();draw(ctx,t,cv.width,cv.height,data);ctx.restore()}
+
+async function load(){
+  const f=$('json').files[0];
+  data=f?JSON.parse((await f.text()).replace(/^\uFEFF/,'')):{};
+  const src=$('code').value.trim();
+  draw=defaultDraw;
+  if(src){
+    const scripts=[...src.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)].map(m=>m[1]).join('\n');
+    const fn=new Function((scripts||src)+'\n;return typeof drawFrame==="function"?drawFrame:null')();
+    if(!fn)throw new Error('কোডে drawFrame নেই');
+    draw=fn;
+  }
+}
+async function preview(){
+  if(rec)return;
+  try{size(480);await load();paint(0.5);$('status').textContent='প্রিভিউ তৈরি।'}
+  catch(e){$('status').textContent='JSON বা কোডে ভুল: '+e.message}
+}
+['ratio','json','code'].forEach(id=>$(id).addEventListener('change',preview));
+
+function stopPlay(){
+  playing=false;
+  if(audio)audio.pause();
+  $('play').textContent='▶ চালিয়ে দেখুন';
+}
+$('play').onclick=async()=>{
+  if(playing){stopPlay();return}
+  if(!audio){$('status').textContent='আগে MP3 ফাইল দিন।';return}
+  try{
+    if(ac)ac.resume();
+    size(480);await load();
+    await audio.play();
+    playing=true;$('play').textContent='⏸ থামান';
+    (function loop(){
+      if(!playing)return;
+      try{paint(audio.currentTime)}catch(e){stopPlay();$('status').textContent='কোডে ভুল: '+e.message;return}
+      $('seek').value=audio.currentTime/audio.duration*1000||0;
+      if(audio.ended){stopPlay();return}
+      requestAnimationFrame(loop);
+    })();
+  }catch(e){stopPlay();$('status').textContent='চালানো যায়নি: '+e.message}
+};
+$('seek').addEventListener('input',async()=>{
+  if(!audio||!isFinite(audio.duration))return;
+  audio.currentTime=$('seek').value/1000*audio.duration;
+  if(!playing){
+    try{size(480);await load();paint(audio.currentTime)}
+    catch(e){$('status').textContent='কোডে ভুল: '+e.message}
+  }
+});
+
+$('mp3').addEventListener('change',()=>{
+  stopPlay();$('seek').value=0;
+  const f=$('mp3').files[0];
+  audio=f?new Audio(URL.createObjectURL(f)):null;
+  if(audio){audio.preload='auto';audio.srcNode=null}
+});
+
+async function make(q){
+  if(rec)return;
+  if(!audio){$('status').textContent='আগে MP3 ফাইল দিন।';return}
+  ac=ac||new AudioContext();ac.resume();
+  if(!audio.srcNode){
+    dest=ac.createMediaStreamDestination();
+    audio.srcNode=ac.createMediaElementSource(audio);
+    audio.srcNode.connect(dest);audio.srcNode.connect(ac.destination);
+    audio.dest=dest;
+  }
+  stopPlay();$('play').disabled=$('seek').disabled=true;
+  btns.forEach(b=>b.disabled=true);
+  $('dl').textContent='';
+  let lock=null;
+  try{
+    size(q);await load();audio.currentTime=0;paint(0);
+    const stream=cv.captureStream(30);
+    audio.dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+    const type=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m));
+    const chunks=[];
+    rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:{480:2e6,720:4e6,1080:7e6}[q]});
+    rec.ondataavailable=e=>chunks.push(e.data);
+    const done=new Promise(r=>rec.onstop=r);
+    try{lock=await navigator.wakeLock.request('screen')}catch(e){}
+    rec.start(1000);
+    await audio.play();
+    await new Promise((ok,fail)=>{
+      (function loop(){
+        try{
+          paint(audio.currentTime);
+          if(audio.ended)return ok();
+          $('status').textContent=`রেকর্ড হচ্ছে: ${Math.floor(audio.currentTime/audio.duration*100)}%`;
+          requestAnimationFrame(loop);
+        }catch(e){fail(e)}
+      })();
+    });
+    rec.stop();await done;
+    const ext=type.includes('mp4')?'mp4':'webm';
+    $('dl').href=URL.createObjectURL(new Blob(chunks,{type}));
+    $('dl').download=`video-${q}p.${ext}`;
+    $('dl').textContent=`${q}p ভিডিও ডাউনলোড করুন (${ext})`;
+    $('status').textContent='ভিডিও রেডি।';
+  }catch(e){
+    audio.pause();
+    if(rec&&rec.state!=='inactive')rec.stop();
+    $('status').textContent='ভিডিও হয়নি: '+e.message;
+  }
+  rec=null;lock&&lock.release();
+  $('play').disabled=$('seek').disabled=false;
+  btns.forEach(b=>b.disabled=false);
+}
+btns.forEach(b=>b.onclick=()=>make(+b.dataset.q));
+
+document.addEventListener('visibilitychange',()=>{
+  if(!rec||rec.state==='inactive')return;
+  if(document.hidden){audio.pause();rec.pause()}
+  else{ac.resume();rec.resume();audio.play()}
+});
+preview();
+</script>
+</body>
+</html>
